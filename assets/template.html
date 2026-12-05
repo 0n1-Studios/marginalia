@@ -5,10 +5,10 @@
 <style>
   :root{
     --ground:#14171b; --panel:#1c2027; --panel-hi:#242a33; --line:#2e3641;
-    --gold:#c9a86a; --gold-dim:#8a744d; --gold-wash:rgba(201,168,106,.12);
+    --gold:#c9a86a; --gold-dim:#9a845c; --gold-wash:rgba(201,168,106,.12);
     --txt:#e6e1d6; --txt-dim:#9aa1ab;
     --paper:#f2e8d2; --paper-edge:#d8c9a6; --ink:#2b241c;
-    --flag:#c25b4a; --flag-deep:#8f3d30;
+    --flag:#c25b4a; --flag-deep:#8f3d30; --flag-text:#d4705e;
     --disp:"Cinzel",Georgia,serif; --ui:"Archivo","Helvetica Neue",Arial,sans-serif;
     --pen:"Caveat","Comic Sans MS",cursive;
   }
@@ -21,7 +21,7 @@
        border-bottom:1px solid var(--line); backdrop-filter:blur(8px);
        padding:12px 20px; display:flex; align-items:center; gap:16px; flex-wrap:wrap;}
   .bar .mark{font-family:var(--disp); font-weight:700; font-size:17px; letter-spacing:.06em;
-             color:var(--gold); white-space:nowrap;}
+             color:var(--gold); white-space:nowrap; margin:0; line-height:normal;}
   .bar .hint{color:var(--txt-dim); font-size:12.5px; flex:1; min-width:220px;}
   .bar .count{font-size:12px; color:var(--txt-dim); background:var(--panel);
               border:1px solid var(--line); border-radius:999px; padding:4px 12px; white-space:nowrap;
@@ -32,7 +32,7 @@
   .bar button:disabled{opacity:.38; cursor:default;}
   .bar button:not(:disabled):hover{filter:brightness(1.07);}
   .bar .status{font-size:12px; color:var(--txt-dim); min-width:120px;}
-  .bar .status.warn{color:var(--flag);}
+  .bar .status.warn{color:var(--flag-text);}
   .bar .status.ok{color:#9fc48a;}
 
   .banner{display:none; background:#3a2a20; border:1px solid #6b4a2e; color:#e8c9a8;
@@ -77,19 +77,23 @@
   .note.flag::before{background:rgba(194,91,74,.72);}
   .note.flag{outline:2px solid var(--flag); outline-offset:-2px;}
   .note .nid{position:absolute; top:2px; right:6px; font-family:var(--ui); font-weight:600;
-        font-size:10px; color:rgba(43,36,28,.55); letter-spacing:.04em;}
+        font-size:10px; color:rgba(43,36,28,.7); letter-spacing:.04em;}
   .note .ntext{white-space:pre-wrap; min-height:18px;}
 
   .note.editing{cursor:default; z-index:40;}
   .note textarea{width:100%; box-sizing:border-box; background:transparent; border:none; resize:vertical;
         font-family:var(--pen); font-weight:600; font-size:16px; line-height:1.22; color:var(--ink);
-        min-height:56px; outline:1px dashed rgba(43,36,28,.35); padding:2px;}
+        min-height:56px; border:1px dashed rgba(43,36,28,.35); padding:2px; outline:none;}
+  /* :focus, not :focus-visible: the editor takes focus by script, which does not match :focus-visible after a mouse click */
+  .note textarea:focus{outline:2px solid var(--ink); outline-offset:1px;}
+  .nrow button:focus-visible{outline:2px solid var(--ink); outline-offset:1px;}
   .nrow{display:flex; gap:6px; margin-top:8px;}
   .nrow button{flex:0 0 auto; font-family:var(--ui); font-size:11px; font-weight:600;
         border-radius:4px; border:1px solid rgba(43,36,28,.4); background:rgba(255,255,255,.4);
         color:var(--ink); padding:4px 9px; cursor:pointer;}
-  .nrow .bflag.on{background:var(--flag); border-color:var(--flag-deep); color:#fff;}
+  .nrow .bflag.on{background:#b04f3f; border-color:var(--flag-deep); color:#fff;}
   .nrow .bdel{margin-left:auto; color:var(--flag-deep);}
+  .nrow .bdel.confirm{background:var(--flag-deep); border-color:var(--flag-deep); color:#fff;}
   .nrow .bok{background:rgba(43,36,28,.85); color:var(--paper);}
 
   /* ── ledger ── */
@@ -105,15 +109,15 @@
 </style>
 
 <div class="bar">
-  <span class="mark">__MARK__</span>
+  <h1 class="mark">__MARK__</h1>
   <span class="hint">Click anywhere on a screenshot to stick a note · drag a note to move it · click a note to edit · keyboard: Tab to a screenshot and press Enter to add a note, arrow keys move a focused note (Shift for larger steps), Enter edits it · <b>Save</b> writes them into the page for Claude to read back.</span>
-  <span class="count" id="count">0 notes</span>
+  <span class="count" id="count" aria-live="polite">0 notes</span>
   <button id="save" disabled>Save notes</button>
-  <span class="status" id="status"></span>
+  <span class="status" id="status" role="status" aria-live="polite" aria-atomic="true"></span>
 </div>
 
 <div class="wrap">
-  <div class="banner" id="banner">This view can’t save notes — open the artifact on claude.ai as its owner to annotate.</div>
+  <div class="banner" id="banner" role="alert">This view can’t save notes — open the artifact on claude.ai as its owner to annotate.</div>
 
   <nav class="idx" id="idx"></nav>
 
@@ -161,8 +165,11 @@
 
   function rotFor(id){ return (((id * 137) % 9) - 4) * 0.6; }
 
+  /* #status and #count are live regions: rewriting the same text re-announces it on
+     every arrow-key step, so only touch them when the text actually changes */
+  function setText(el, txt){ if(el.textContent !== txt) el.textContent = txt; }
   function setStatus(msg, cls){
-    statusEl.textContent = msg || "";
+    setText(statusEl, msg || "");
     statusEl.className = "status" + (cls ? " " + cls : "");
   }
   function markDirty(){
@@ -174,7 +181,7 @@
   }
   function refreshCounts(){
     var n = state.notes.length, f = state.notes.filter(function(x){return x.flag;}).length;
-    countEl.textContent = n + (n===1?" note":" notes") + (f ? " · " + f + " ⚑" : "");
+    setText(countEl, n + (n===1?" note":" notes") + (f ? " · " + f + " flagged" : ""));
     Object.keys(boards).forEach(function(k){
       var c = state.notes.filter(function(x){return x.board===k;}).length;
       boards[k].tally.textContent = c ? (c + (c===1?" note":" notes")) : "";
@@ -247,19 +254,44 @@
     ta.value = n.text;
     var row = document.createElement("div"); row.className = "nrow";
     var bf = document.createElement("button"); bf.className = "bflag" + (n.flag?" on":"");
-    bf.textContent = "⚑ issue"; bf.title = "toggle issue flag";
+    bf.textContent = "⚑ issue"; bf.title = "Flag note #" + n.id + " as an issue";
+    bf.setAttribute("aria-pressed", String(!!n.flag));
     var bd = document.createElement("button"); bd.className = "bdel"; bd.textContent = "✕";
+    bd.title = "Delete note #" + n.id; bd.setAttribute("aria-label", "Delete note #" + n.id);
     var bo = document.createElement("button"); bo.className = "bok"; bo.textContent = "done";
     row.appendChild(bf); row.appendChild(bd); row.appendChild(bo);
     el.appendChild(ta); el.appendChild(row);
     openEditorNote = { el:el, n:n };
     ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
     bf.addEventListener("click", function(ev){ ev.stopPropagation();
-      n.flag = !n.flag; bf.classList.toggle("on", n.flag); el.classList.toggle("flag", n.flag); markDirty(); });
+      n.flag = !n.flag; bf.classList.toggle("on", n.flag); bf.setAttribute("aria-pressed", String(n.flag));
+      el.classList.toggle("flag", n.flag); markDirty(); });
+    /* two-step delete: the first press arms the button, a second within 4 s deletes */
+    var armTimer = null, prevStatus = null, armMsg = "press ✕ again to delete note #" + n.id;
+    function disarm(){
+      if(!armTimer) return;
+      clearTimeout(armTimer); armTimer = null;
+      if(statusEl.textContent === armMsg) setStatus(prevStatus.msg, prevStatus.cls);
+      bd.classList.remove("confirm"); bd.textContent = "✕";
+      bd.title = "Delete note #" + n.id; bd.setAttribute("aria-label", "Delete note #" + n.id);
+    }
+    bd.addEventListener("blur", disarm);
     bd.addEventListener("click", function(ev){ ev.stopPropagation();
+      if(!armTimer){
+        bd.classList.add("confirm"); bd.textContent = "sure?";
+        bd.title = "Press again to delete note #" + n.id;
+        bd.setAttribute("aria-label", "Press again to delete note #" + n.id);
+        prevStatus = { msg: statusEl.textContent,
+                       cls: statusEl.className.replace(/^status\s*/, "") };
+        setStatus(armMsg, "warn");
+        armTimer = setTimeout(disarm, 4000);
+        return;
+      }
+      clearTimeout(armTimer); armTimer = null;
       openEditorNote = null;
       state.notes = state.notes.filter(function(x){return x.id !== n.id;});
-      markDirty(); renderBoard(n.board); });
+      markDirty(); setStatus("note #" + n.id + " deleted, unsaved", "warn");
+      renderBoard(n.board); });
     bo.addEventListener("click", function(ev){ ev.stopPropagation(); commitOpenEditor(); });
     ta.addEventListener("keydown", function(ev){
       if(ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) commitOpenEditor();
