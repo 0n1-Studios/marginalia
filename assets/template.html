@@ -58,6 +58,7 @@
   .shotwrap{position:relative; border:1px solid var(--line); border-radius:10px; overflow:hidden;
             background:var(--panel); cursor:crosshair; touch-action:manipulation;}
   .board.phone .shotwrap{max-width:430px;}
+  .shotwrap:focus-visible{outline:2px solid var(--gold); outline-offset:3px;}
   .shotwrap img{display:block; width:100%; height:auto; user-select:none; -webkit-user-drag:none;}
 
   /* ── post-its ── */
@@ -67,7 +68,8 @@
         transform:rotate(var(--rot,0deg)); transform-origin:top left;
         font-family:var(--pen); font-weight:600; font-size:16px; line-height:1.22;
         cursor:grab; z-index:5; overflow-wrap:break-word;}
-  .note:hover{z-index:20;}
+  .note:hover, .note:focus{z-index:20;}
+  .note:focus-visible{outline:3px solid var(--gold); outline-offset:2px;}
   .note.dragging{cursor:grabbing; z-index:30; box-shadow:0 14px 28px rgba(0,0,0,.55);}
   .note::before{content:""; position:absolute; top:-7px; left:50%; width:56px; height:16px;
         transform:translateX(-50%) rotate(-2deg); background:rgba(201,168,106,.55);
@@ -104,7 +106,7 @@
 
 <div class="bar">
   <span class="mark">__MARK__</span>
-  <span class="hint">Click anywhere on a screenshot to stick a note · drag a note to move it · click a note to edit · <b>Save</b> writes them into the page for Claude to read back.</span>
+  <span class="hint">Click anywhere on a screenshot to stick a note · drag a note to move it · click a note to edit · keyboard: Tab to a screenshot and press Enter to add a note, arrow keys move a focused note (Shift for larger steps), Enter edits it · <b>Save</b> writes them into the page for Claude to read back.</span>
   <span class="count" id="count">0 notes</span>
   <button id="save" disabled>Save notes</button>
   <span class="status" id="status"></span>
@@ -148,6 +150,10 @@
                     wrap:sec.querySelector(".shotwrap"),
                     title:sec.querySelector(".board-title").textContent,
                     tally:sec.querySelector(".bnotes") };
+    boards[key].wrap.tabIndex = 0;
+    boards[key].wrap.setAttribute("role", "group");
+    boards[key].wrap.setAttribute("aria-label", boards[key].title +
+      " screenshot. Press Enter to add a note at the centre.");
     var a = document.createElement("a");
     a.href = "#" + sec.id; a.textContent = boards[key].title;
     idx.appendChild(a);
@@ -178,11 +184,18 @@
   /* ── render ── */
   function renderBoard(key){
     var b = boards[key]; if(!b) return;
+    /* the rebuild wipes the focused note (or its editor): put focus back on its replacement */
+    var act = document.activeElement, had = b.layer.contains(act) && act.closest(".note");
+    var focusId = had ? had.dataset.id : null;
     b.layer.innerHTML = "";
     state.notes.filter(function(n){return n.board===key;}).forEach(function(n){
       b.layer.appendChild(makeNote(n));
     });
     refreshCounts();
+    if(focusId !== null){
+      var again = b.layer.querySelector('[data-id="' + focusId + '"]');
+      (again || b.wrap).focus({ preventScroll: true });
+    }
   }
   function renderAll(){ Object.keys(boards).forEach(renderBoard); }
 
@@ -196,8 +209,17 @@
     var nid = document.createElement("span"); nid.className="nid"; nid.textContent = "#"+n.id;
     var tx  = document.createElement("div"); tx.className="ntext"; tx.textContent = n.text;
     el.appendChild(nid); el.appendChild(tx);
+    el.tabIndex = 0;
+    el.setAttribute("role", "button");
+    labelNote(el, n);
     attachNoteEvents(el, n);
     return el;
+  }
+
+  function labelNote(el, n){
+    el.setAttribute("aria-label", "Note #" + n.id + (n.flag ? ", flagged as issue" : "") +
+      ", at " + Math.round(n.x) + "% across, " + Math.round(n.y) + "% down. " +
+      (n.text || "empty") + ". Enter to edit, arrow keys to move.");
   }
 
   /* ── editing ── */
@@ -247,8 +269,22 @@
   }
 
   /* ── drag + click ── */
+  var ARROWS = { ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1] };
   function attachNoteEvents(el, n){
     el.addEventListener("click", function(ev){ ev.stopPropagation(); });
+    el.addEventListener("keydown", function(ev){
+      if(ev.target !== el) return;               /* keys typed in the open editor */
+      if(ev.key === "Enter" || ev.key === " "){ ev.preventDefault(); openEditor(el, n); return; }
+      var d = ARROWS[ev.key]; if(!d) return;
+      ev.preventDefault();
+      var step = ev.shiftKey ? 5 : 1;              /* the drag alternative (WCAG 2.5.7) */
+      n.x = +Math.min(97, Math.max(0, n.x + d[0] * step)).toFixed(2);
+      n.y = +Math.min(97, Math.max(0, n.y + d[1] * step)).toFixed(2);
+      el.style.left = n.x + "%";
+      el.style.top  = n.y + "%";
+      labelNote(el, n);
+      markDirty();
+    });
     el.addEventListener("pointerdown", function(ev){
       if(el.classList.contains("editing")) { ev.stopPropagation(); return; }
       ev.stopPropagation(); ev.preventDefault();
@@ -280,21 +316,28 @@
     });
   }
 
-  /* ── create on shot click ── */
+  /* ── create on shot click (or Enter on a focused board) ── */
+  function createNote(key, x, y){
+    commitOpenEditor();
+    var n = { id: state.nextId++, board: key,
+              x: Math.min(x, 86), y: Math.min(y, 92),
+              text: "", flag: false, ts: new Date().toISOString() };
+    state.notes.push(n);
+    renderBoard(key);
+    var el = boards[key].layer.querySelector('[data-id="' + n.id + '"]');
+    if(el) openEditor(el, n);
+  }
   Object.keys(boards).forEach(function(key){
     boards[key].wrap.addEventListener("click", function(ev){
       if(ev.target.closest(".note")) return;
-      commitOpenEditor();
       var r = boards[key].wrap.getBoundingClientRect();
-      var x = +((ev.clientX - r.left) / r.width  * 100).toFixed(2);
-      var y = +((ev.clientY - r.top)  / r.height * 100).toFixed(2);
-      var n = { id: state.nextId++, board: key,
-                x: Math.min(x, 86), y: Math.min(y, 92),
-                text: "", flag: false, ts: new Date().toISOString() };
-      state.notes.push(n);
-      renderBoard(key);
-      var el = boards[key].layer.querySelector('[data-id="' + n.id + '"]');
-      if(el) openEditor(el, n);
+      createNote(key, +((ev.clientX - r.left) / r.width  * 100).toFixed(2),
+                      +((ev.clientY - r.top)  / r.height * 100).toFixed(2));
+    });
+    boards[key].wrap.addEventListener("keydown", function(ev){
+      if(ev.target !== boards[key].wrap || ev.key !== "Enter") return;
+      ev.preventDefault();
+      createNote(key, 50, 50);
     });
   });
 

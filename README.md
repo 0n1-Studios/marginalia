@@ -5,6 +5,10 @@ A [Claude Code](https://claude.com/claude-code) skill that turns a pile of scree
 clicked, you type. Drag to move, ⚑ to mark it an issue, **Save notes** to write them back into
 the page — and any Claude session can read them out again as structured input.
 
+Everything works from the keyboard too: Tab to a screenshot and press **Enter** to add a note
+at its centre, **arrow keys** move a focused note (1% a press, 5% with **Shift**), **Enter** or
+**Space** opens it to edit, flag or delete, and **Esc** closes the editor.
+
 It exists because *"the spacing on the third card is off"* is a sentence nobody should have to
 write. Point at the third card instead.
 
